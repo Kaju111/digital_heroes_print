@@ -107,6 +107,9 @@ export default function HomePage() {
           </Link>
 
           <nav className="hidden items-center gap-8 text-sm text-black/65 md:flex">
+            <a href="/designer" className="transition hover:text-black">
+              Design workflow
+            </a>
             <a href="/#divisions" className="transition hover:text-black">
               Divisions
             </a>
