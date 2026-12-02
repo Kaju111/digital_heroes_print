@@ -52,6 +52,16 @@ type CustomerOrder = {
   items: OrderItem[];
 };
 
+type SavedDesign = {
+  id: string;
+  name: string;
+  file_path: string;
+  file_type: string | null;
+  file_size: number | null;
+  created_at: string;
+  previewUrl?: string;
+};
+
 function buildReorderUrl(item?: OrderItem) {
   const config = item?.configuration;
 
@@ -80,7 +90,7 @@ const quickLinks = [
   {
     title: "Start designing",
     description: "Prepare artwork for your next print job.",
-    href: "/#calculator",
+    href: "/designer",
     icon: Palette,
   },
   {
@@ -99,7 +109,9 @@ export default function CustomerDashboard() {
   const [loading, setLoading] = useState(true);
   const [loggingOut, setLoggingOut] = useState(false);
   const [error, setError] = useState("");
+  const [designError, setDesignError] = useState("");
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
+  const [savedDesigns, setSavedDesigns] = useState<SavedDesign[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -120,7 +132,7 @@ export default function CustomerDashboard() {
           return;
         }
 
-        const { data, error: profileError } = await supabase
+        const { data: profileData, error: profileError } = await supabase
           .from("profiles")
           .select("id, full_name, role, created_at")
           .eq("id", currentUser.id)
@@ -128,7 +140,7 @@ export default function CustomerDashboard() {
 
         if (profileError) throw profileError;
 
-        // Load only this signed-in customer's orders.
+        // Load this customer's orders.
         const { data: orderRows, error: ordersError } = await supabase
           .from("orders")
           .select(
@@ -165,11 +177,54 @@ export default function CustomerDashboard() {
           items: fetchedItems.filter((item) => item.order_id === order.id),
         }));
 
+        // Load saved designs for the signed-in customer.
+        // A design-loading failure should not hide orders or profile.
+        let designsWithPreviews: SavedDesign[] = [];
+
+        const { data: designRows, error: designsQueryError } = await supabase
+          .from("saved_designs")
+          .select("id, name, file_path, file_type, file_size, created_at")
+          .eq("user_id", currentUser.id)
+          .order("created_at", { ascending: false });
+
+        if (designsQueryError) {
+          console.error("Saved designs loading error:", designsQueryError);
+
+          if (active) {
+            setDesignError(
+              "Unable to load saved designs. Check the saved_designs table and its access policies.",
+            );
+          }
+        } else {
+          const designResults = await Promise.all(
+            (designRows ?? []).map(async (design) => {
+              const savedDesign = design as SavedDesign;
+
+              const { data: signedUrlData, error: signedUrlError } =
+                await supabase.storage
+                  .from("artwork-files")
+                  .createSignedUrl(savedDesign.file_path, 60 * 60);
+
+              if (signedUrlError) {
+                console.error("Artwork preview URL error:", signedUrlError);
+              }
+
+              return {
+                ...savedDesign,
+                previewUrl: signedUrlData?.signedUrl,
+              };
+            }),
+          );
+
+          designsWithPreviews = designResults;
+        }
+
         if (!active) return;
 
         setUser(currentUser);
-        setProfile(data as CustomerProfile | null);
+        setProfile(profileData as CustomerProfile | null);
         setOrders(ordersWithItems);
+        setSavedDesigns(designsWithPreviews);
       } catch (err) {
         console.error("Dashboard loading error:", err);
 
@@ -253,7 +308,7 @@ export default function CustomerDashboard() {
     },
     {
       label: "Saved designs",
-      value: "—",
+      value: String(savedDesigns.length),
       note: "Artwork ready to reuse",
       icon: Palette,
     },
@@ -298,7 +353,6 @@ export default function CustomerDashboard() {
         {/* Welcome section */}
         <section className="relative overflow-hidden rounded-3xl bg-[#20211f] p-7 text-white md:p-10">
           <div className="pointer-events-none absolute -right-12 -top-20 h-64 w-64 rounded-full border border-white/10" />
-
           <div className="pointer-events-none absolute -right-2 -top-10 h-44 w-44 rounded-full border border-white/10" />
 
           <div className="relative z-10 max-w-2xl">
@@ -361,7 +415,6 @@ export default function CustomerDashboard() {
             <p className="text-xs font-bold uppercase tracking-[0.2em] text-orange-600">
               Your workspace
             </p>
-
             <h2 className="mt-2 text-2xl font-bold">
               What would you like to do?
             </h2>
@@ -389,7 +442,6 @@ export default function CustomerDashboard() {
                   </div>
 
                   <h3 className="mt-6 font-bold">{item.title}</h3>
-
                   <p className="mt-2 text-sm leading-6 text-gray-500">
                     {item.description}
                   </p>
@@ -397,6 +449,118 @@ export default function CustomerDashboard() {
               );
             })}
           </div>
+        </section>
+
+        {/* Saved designs */}
+        <section>
+          <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-[0.2em] text-orange-600">
+                Your artwork
+              </p>
+              <h2 className="mt-2 text-2xl font-bold">Saved designs</h2>
+              <p className="mt-2 text-sm text-gray-500">
+                Your artwork, ready to reuse for future print jobs.
+              </p>
+            </div>
+
+            <a
+              href="/designer"
+              className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-orange-500 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-orange-600"
+            >
+              <Plus size={17} />
+              New design
+            </a>
+          </div>
+
+          {designError && (
+            <div
+              role="alert"
+              className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800"
+            >
+              {designError}
+            </div>
+          )}
+
+          {savedDesigns.length === 0 ? (
+            <div className="rounded-2xl border border-gray-200 bg-white p-8 text-center">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-orange-50 text-orange-600">
+                <Palette size={28} />
+              </div>
+
+              <h3 className="mt-4 font-semibold">No saved designs yet</h3>
+              <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-gray-500">
+                Save artwork in Design Studio and it will appear here.
+              </p>
+
+              <a
+                href="/designer"
+                className="mt-5 inline-flex items-center gap-2 rounded-xl bg-orange-500 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-orange-600"
+              >
+                Open Design Studio
+                <ArrowRight size={16} />
+              </a>
+            </div>
+          ) : (
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {savedDesigns.map((design) => (
+                <article
+                  key={design.id}
+                  className="overflow-hidden rounded-2xl border border-gray-200 bg-white transition hover:-translate-y-1 hover:shadow-md"
+                >
+                  <div className="flex h-52 items-center justify-center bg-gray-100 p-4">
+                    {design.previewUrl &&
+                    design.file_type?.startsWith("image/") ? (
+                      <img
+                        src={design.previewUrl}
+                        alt={design.name}
+                        className="max-h-full max-w-full rounded-lg object-contain"
+                      />
+                    ) : (
+                      <FileText size={42} className="text-gray-400" />
+                    )}
+                  </div>
+
+                  <div className="p-4">
+                    <h3 className="truncate font-semibold">{design.name}</h3>
+
+                    <p className="mt-1 text-xs text-gray-500">
+                      Saved{" "}
+                      {new Date(design.created_at).toLocaleDateString("en-IN", {
+                        day: "numeric",
+                        month: "short",
+                        year: "numeric",
+                      })}
+                    </p>
+
+                    {design.file_size != null && (
+                      <p className="mt-1 text-xs text-gray-500">
+                        {(design.file_size / (1024 * 1024)).toFixed(2)} MB
+                      </p>
+                    )}
+
+                    <div className="mt-4">
+                      {design.previewUrl ? (
+                        <a
+                          href={design.previewUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-gray-200 px-4 py-2.5 text-sm font-semibold transition hover:bg-gray-50"
+                        >
+                          Open artwork
+                          <ArrowRight size={16} />
+                        </a>
+                      ) : (
+                        <p className="text-xs text-amber-700">
+                          Preview unavailable. Check private storage access.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
         </section>
 
         {/* Profile and recent activity */}
@@ -462,7 +626,6 @@ export default function CustomerDashboard() {
                   </div>
 
                   <h3 className="mt-4 font-semibold">No orders yet</h3>
-
                   <p className="mt-2 max-w-xs text-sm leading-6 text-gray-500">
                     Your orders will appear here after you place an order.
                   </p>
@@ -513,6 +676,7 @@ export default function CustomerDashboard() {
                       <span className="text-sm capitalize text-gray-500">
                         Payment: {order.payment_status}
                       </span>
+
                       <span className="font-semibold">
                         {new Intl.NumberFormat("en-IN", {
                           style: "currency",
