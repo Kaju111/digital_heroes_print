@@ -31,6 +31,9 @@ type OrderConfiguration = {
   width_cm?: number;
   height_cm?: number;
   material?: string;
+  artwork_id?: string | null;
+  artwork_name?: string | null;
+  artwork_file_path?: string | null;
 };
 
 type OrderItem = {
@@ -39,6 +42,8 @@ type OrderItem = {
   product_name: string;
   quantity: number;
   configuration: OrderConfiguration | null;
+  artwork_url?: string | null;
+  artworkPreviewUrl?: string;
 };
 
 type CustomerOrder = {
@@ -161,7 +166,9 @@ export default function CustomerDashboard() {
         if (fetchedOrders.length > 0) {
           const { data: itemRows, error: itemsError } = await supabase
             .from("order_items")
-            .select("id, order_id, product_name, quantity, configuration")
+            .select(
+              "id, order_id, product_name, quantity, configuration, artwork_url",
+            )
             .in(
               "order_id",
               fetchedOrders.map((order) => order.id),
@@ -169,7 +176,29 @@ export default function CustomerDashboard() {
 
           if (itemsError) throw itemsError;
 
-          fetchedItems = (itemRows ?? []) as OrderItem[];
+          const rawItems = (itemRows ?? []) as OrderItem[];
+
+          // Generate temporary preview URLs for artwork in the private bucket.
+          fetchedItems = await Promise.all(
+            rawItems.map(async (item) => {
+              const artworkPath =
+                item.configuration?.artwork_file_path || item.artwork_url;
+
+              if (!artworkPath) return item;
+
+              const { data: signedUrlData, error: signedUrlError } =
+                await supabase.storage
+                  .from("artwork-files")
+                  .createSignedUrl(artworkPath, 60 * 60);
+
+              if (signedUrlError) {
+                console.error("Order artwork preview error:", signedUrlError);
+                return item;
+              }
+
+              return { ...item, artworkPreviewUrl: signedUrlData?.signedUrl };
+            }),
+          );
         }
 
         const ordersWithItems: CustomerOrder[] = fetchedOrders.map((order) => ({
@@ -664,11 +693,73 @@ export default function CustomerDashboard() {
                       </span>
                     </div>
 
-                    <div className="mt-3 space-y-1">
+                    <div className="mt-3 space-y-3">
                       {order.items.map((item) => (
-                        <p key={item.id} className="text-sm text-gray-600">
-                          {item.product_name} × {item.quantity}
-                        </p>
+                        <div
+                          key={item.id}
+                          className="rounded-xl bg-gray-50 p-3"
+                        >
+                          <p className="text-sm text-gray-700">
+                            {item.product_name} × {item.quantity}
+                          </p>
+
+                          {item.artworkPreviewUrl ? (
+                            <div className="mt-3 flex items-center gap-3">
+                              <a
+                                href={item.artworkPreviewUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                aria-label={`Open artwork for ${item.product_name}`}
+                                className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-gray-200 bg-white"
+                              >
+                                {item.configuration?.artwork_file_path
+                                  ?.toLowerCase()
+                                  .endsWith(".pdf") ? (
+                                  <FileText
+                                    size={28}
+                                    className="text-gray-500"
+                                  />
+                                ) : (
+                                  <img
+                                    src={item.artworkPreviewUrl}
+                                    alt={
+                                      item.configuration?.artwork_name ||
+                                      "Order artwork"
+                                    }
+                                    className="h-full w-full object-contain"
+                                  />
+                                )}
+                              </a>
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold text-gray-700">
+                                  Attached artwork
+                                </p>
+                                <p className="mt-1 truncate text-xs text-gray-500">
+                                  {item.configuration?.artwork_name ||
+                                    "Saved design"}
+                                </p>
+                                <a
+                                  href={item.artworkPreviewUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-orange-600 hover:text-orange-700"
+                                >
+                                  Open full artwork <ArrowRight size={12} />
+                                </a>
+                              </div>
+                            </div>
+                          ) : item.configuration?.artwork_file_path ||
+                            item.artwork_url ? (
+                            <p className="mt-2 text-xs text-amber-700">
+                              Artwork is attached, but its preview is
+                              unavailable.
+                            </p>
+                          ) : (
+                            <p className="mt-2 text-xs text-gray-400">
+                              No artwork attached
+                            </p>
+                          )}
+                        </div>
                       ))}
                     </div>
 

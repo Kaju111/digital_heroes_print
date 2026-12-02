@@ -28,6 +28,15 @@ type ProductOption = DbProduct & {
   divisionSlug: string;
 };
 
+type SavedArtwork = {
+  id: string;
+  name: string;
+  file_path: string;
+  file_type: string | null;
+  file_size: number | null;
+  created_at: string;
+};
+
 const DEFAULT_MATERIALS = [
   "standard",
   "premium",
@@ -76,6 +85,9 @@ function money(amount: number) {
 export default function PriceCalculator() {
   const [products, setProducts] = useState<ProductOption[]>([]);
   const [selectedProductId, setSelectedProductId] = useState("");
+  const [savedArtworks, setSavedArtworks] = useState<SavedArtwork[]>([]);
+  const [selectedArtworkId, setSelectedArtworkId] = useState("");
+  const [artworkLoading, setArtworkLoading] = useState(false);
   const [width, setWidth] = useState(10);
   const [height, setHeight] = useState(10);
   const [quantity, setQuantity] = useState(100);
@@ -167,6 +179,47 @@ export default function PriceCalculator() {
 
     void loadProducts();
 
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Load the current customer's saved designs from Supabase.
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadSavedArtworks() {
+      setArtworkLoading(true);
+
+      try {
+        const supabase = createClient();
+        const { data: authData, error: authError } =
+          await supabase.auth.getUser();
+
+        if (authError) throw authError;
+
+        if (!authData.user) {
+          if (!cancelled) setSavedArtworks([]);
+          return;
+        }
+
+        const { data, error } = await supabase
+          .from("saved_designs")
+          .select("id, name, file_path, file_type, file_size, created_at")
+          .eq("user_id", authData.user.id)
+          .order("created_at", { ascending: false });
+
+        if (error) throw error;
+        if (!cancelled) setSavedArtworks((data ?? []) as SavedArtwork[]);
+      } catch (err) {
+        console.error("Unable to load saved artworks:", err);
+        if (!cancelled) setSavedArtworks([]);
+      } finally {
+        if (!cancelled) setArtworkLoading(false);
+      }
+    }
+
+    void loadSavedArtworks();
     return () => {
       cancelled = true;
     };
@@ -299,6 +352,16 @@ export default function PriceCalculator() {
         return;
       }
 
+      const selectedArtwork = savedArtworks.find(
+        (artwork) => artwork.id === selectedArtworkId,
+      );
+
+      if (selectedArtworkId && !selectedArtwork) {
+        throw new Error(
+          "The selected artwork could not be found. Please refresh and try again.",
+        );
+      }
+
       const now = new Date().toISOString();
       const orderId = crypto.randomUUID();
       const orderNumber = `DH-${Date.now()}`;
@@ -342,10 +405,13 @@ export default function PriceCalculator() {
           tax_rate: Number(selectedProduct.pricing_config?.tax_rate ?? 0.18),
           tax: price.tax,
           total: price.total,
+          artwork_id: selectedArtwork?.id ?? null,
+          artwork_name: selectedArtwork?.name ?? null,
+          artwork_file_path: selectedArtwork?.file_path ?? null,
         },
         unit_price: price.unitPrice,
         line_total: netSubtotal,
-        artwork_url: null,
+        artwork_url: selectedArtwork?.file_path ?? null,
         created_at: now,
       });
 
@@ -487,6 +553,39 @@ export default function PriceCalculator() {
                 Volume discounts apply from 50 units in this demo.
               </span>
             </label>
+
+            <div className="sm:col-span-2">
+              <label htmlFor="saved-artwork" className="text-sm text-white/70">
+                Attach Saved Artwork (Optional)
+              </label>
+              <select
+                id="saved-artwork"
+                value={selectedArtworkId}
+                onChange={(event) => setSelectedArtworkId(event.target.value)}
+                disabled={artworkLoading}
+                className="mt-2 w-full rounded-xl border border-white/10 bg-[#222420] px-3 py-3 text-white outline-none focus:border-emerald-400 disabled:opacity-50"
+              >
+                <option value="">
+                  {artworkLoading
+                    ? "Loading saved designs..."
+                    : "Place order without artwork"}
+                </option>
+                {savedArtworks.map((artwork) => (
+                  <option key={artwork.id} value={artwork.id}>
+                    {artwork.name}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-2 text-xs text-white/40">
+                Choose a design previously saved on your Designer page.
+              </p>
+              {!artworkLoading && savedArtworks.length === 0 && (
+                <p className="mt-2 text-xs text-amber-200">
+                  No saved designs found. You can save a design from the
+                  Designer page first.
+                </p>
+              )}
+            </div>
           </div>
         )}
       </div>
