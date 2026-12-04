@@ -2,8 +2,6 @@ import { NextResponse } from "next/server";
 import { createClient as createServerClient } from "@/lib/supabase/server";
 import { createClient } from "@supabase/supabase-js";
 
-export const runtime = "nodejs";
-
 const BUCKET = "production-files";
 
 export async function GET(
