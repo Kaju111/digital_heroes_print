@@ -104,6 +104,12 @@ const quickLinks = [
     href: "/#divisions",
     icon: Layers3,
   },
+  {
+    title: "Review proofs",
+    description: "Review artwork, approve proofs or request changes.",
+    href: "/dashboard/proofs",
+    icon: FileText,
+  },
 ];
 
 export default function CustomerDashboard() {
@@ -144,6 +150,23 @@ export default function CustomerDashboard() {
           .maybeSingle();
 
         if (profileError) throw profileError;
+
+        if (!profileData) {
+          router.replace("/login");
+          return;
+        }
+
+        // Admin ko customer dashboard access nahi karne dena.
+        if (profileData.role === "admin") {
+          router.replace("/admin");
+          return;
+        }
+
+        // Sirf customer role ko customer dashboard use karne dena.
+        if (profileData.role !== "customer") {
+          router.replace("/login");
+          return;
+        }
 
         // Load this customer's orders.
         const { data: orderRows, error: ordersError } = await supabase

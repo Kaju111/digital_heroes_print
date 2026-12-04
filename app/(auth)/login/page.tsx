@@ -20,14 +20,37 @@ export default function LoginPage() {
     try {
       const supabase = createClient();
 
-      const { error } = await supabase.auth.signInWithPassword({
-        email,
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
         password,
       });
 
       if (error) throw error;
 
-      router.push("/dashboard");
+      const user = data.user;
+
+      if (!user) {
+        throw new Error("Unable to verify your account.");
+      }
+
+      const { data: profile, error: profileError } = await supabase
+        .from("profiles")
+        .select("role")
+        .eq("id", user.id)
+        .maybeSingle();
+
+      if (profileError) {
+        throw new Error(
+          "Could not verify your account role. Please try again.",
+        );
+      }
+
+      if (profile?.role === "admin") {
+        router.replace("/admin");
+      } else {
+        router.replace("/dashboard");
+      }
+
       router.refresh();
     } catch (error) {
       setMessage(
